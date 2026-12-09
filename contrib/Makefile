@@ -60,7 +60,7 @@ subconfigs :=
 # GAH: tar 1.35 has a bug with --keep-newer-files, so we nuke any existing contents
 # https://savannah.gnu.org/bugs/index.php?65838
 libantlr3c-3.4/configure.ac: antlr-3.4.tar.gz
-	mkdir -p libantlr3c-3.4 && cd libantlr3c-3.4 && rm -rf * .??* && tar --strip-components=3 -xvzf "$(CONTRIB)/$<" antlr-3.4/runtime/C
+	mkdir -p libantlr3c-3.4 && cd libantlr3c-3.4 && rm -rf * .??* && tar -m --strip-components=3 -xvzf "$(CONTRIB)/$<" antlr-3.4/runtime/C
 libantlr3c/configure.ac: libantlr3c-3.4/configure.ac
 	ln -sf -T "$$(dirname $<)" "$$(dirname $@)"
 # BUT ARGH. The 3.4 runtime still has the getParent bug.
