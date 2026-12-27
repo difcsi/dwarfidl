@@ -419,6 +419,7 @@ namespace tool {
 			string qual = (t.is_a<const_type_die>() ? "const" :
 				 t.is_a<volatile_type_die>() ? "volatile" :
 				 t.is_a<restrict_type_die>() ? "restrict" :
+				 t.is_a<atomic_type_die>() ? "_Atomic" :
 				 std::regex_replace( /* best guess! */
 				 	t.spec_here().tag_lookup(t.tag_here()),
 				 	std::regex("DW_TAG_(.*)_type", std::regex_constants::extended),
