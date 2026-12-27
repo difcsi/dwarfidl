@@ -1,6 +1,7 @@
 | 'inlined_subroutine'
 | 'ptr_to_member_type'
 | 'restrict_type'
+| 'atomic_type'
 | 'compile_unit'
 | 'file_type'
 | 'namespace'
