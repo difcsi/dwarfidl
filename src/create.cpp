@@ -60,10 +60,40 @@ template <typename T> inline T node_text_to(Tree *node) {
 
 namespace dwarfidl
 {
+	static bool is_type_definition(const iterator_base& i)
+	{
+		if (!i.is_a<type_die>() || i.is_a<subprogram_die>()) return false;
+		auto with_members = i.as_a<with_data_members_die>();
+		return !with_members || !with_members->get_declaration() || !*with_members->get_declaration();
+	}
+
+	static iterator_base resolve_ident(const iterator_base& context, const string& ident,
+		const iterator_base& scope)
+	{
+		if (scope)
+		{
+			auto children = scope.children_here();
+			for (auto i = std::move(children.first); i != children.second; ++i)
+			{
+				if (i.name_here() && *i.name_here() == ident && is_type_definition(i)) return i;
+			}
+		}
+		std::vector<string> name(1, ident);
+		std::vector<iterator_base> found;
+		context.root().scoped_resolve_all(context, name.begin(), name.end(), found);
+		// a variable or function may have the name too
+		for (auto i_found = found.begin(); i_found != found.end(); ++i_found)
+		{
+			if (is_type_definition(*i_found)) return *i_found;
+		}
+		return found.size() > 0 ? found.front() : iterator_base::END;
+	}
+
 	attribute_value make_attribute_value(Tree *d, 
 		const iterator_base& context, 
 		Dwarf_Half attr,
-		const std::map<Tree *, iterator_base>& nested)
+		const std::map<Tree *, iterator_base>& nested,
+		const iterator_base& scope /* = END */)
 	{
 		switch (GET_TYPE(d))
 		{
@@ -90,9 +120,7 @@ namespace dwarfidl
 				if (attr != DW_AT_name) 
 				{
 					/* unless we're naming something, resolve this ident */
-					std::vector<string> name(1, unescape_ident(identifier));
-					auto found = context.root().scoped_resolve(context,
-						name.begin(), name.end());
+					auto found = resolve_ident(context, unescape_ident(identifier), scope);
 					if (!found || found.tag_here() == 0 || found.offset_here() == 0) 
 					{
 						throw ident_not_found(identifier);
@@ -163,7 +191,8 @@ namespace dwarfidl
 	
 	iterator_base create_one_die(const iterator_base& parent, Tree *d,
 								  vector<pair<const iterator_base&, Tree*> > &postpone,
-								  const std::map<Tree *, iterator_base>& nested /* = ... */)
+								  const std::map<Tree *, iterator_base>& nested /* = ... */,
+								  const iterator_base& scope /* = END */)
 	{
 		INIT;
 		BIND2(d, tag_keyword);
@@ -203,7 +232,7 @@ namespace dwarfidl
 			
 			Dwarf_Half attrnum = created.spec_here().attr_for_name(("DW_AT_" + to_lower_copy(attrstr)).c_str());
 			try {
-				encap::attribute_value v = make_attribute_value(value, created, attrnum, nested);
+				encap::attribute_value v = make_attribute_value(value, created, attrnum, nested, scope);
 				// FIXME HACK
 				if (attrnum == DW_AT_type) 
 				{
@@ -240,7 +269,8 @@ namespace dwarfidl
 	
 	iterator_base create_one_die_with_children(const iterator_base& parent,
 												Tree *d,
-												vector<pair<const iterator_base&, Tree*> > &postpone)
+												vector<pair<const iterator_base&, Tree*> > &postpone,
+												const iterator_base& scope /* = END */)
 	{
 		cerr << "Creating a DIE from " << CCP(TO_STRING_TREE(d)) << endl;
 
@@ -262,7 +292,7 @@ namespace dwarfidl
 					case TOKEN(DIE): {
 						/* It's an inline DIE: we need to find a matching DIE or create it.
 						 * If we create it, create it as a sibling */
-						iterator_base sub_die = find_or_create_die(parent, value, postpone);
+						iterator_base sub_die = find_or_create_die(parent, value, postpone, scope);
 						nested[value] = sub_die;
 					} break;
 					case TOKEN(IDENT): {
@@ -271,9 +301,7 @@ namespace dwarfidl
 						 * the latter case. */
 						if (to_lower_copy(string(CCP(GET_TEXT(attr)))) == "name") break;
 					
-						vector<string> name(1, string(unescape_ident(CCP(GET_TEXT(value)))));
-						iterator_base found = parent.root().scoped_resolve(parent, 
-							name.begin(), name.end());
+						iterator_base found = resolve_ident(parent, unescape_ident(CCP(GET_TEXT(value))), scope);
 						if (!found) {
 							 cerr << "Could not resolve name " << CCP(TO_STRING_TREE(value)) << ", postponing to next pass" << endl;
 							 postpone.push_back(pair<const iterator_base&, Tree*>(parent, d));
@@ -290,22 +318,23 @@ namespace dwarfidl
 			}
 		}
 
-		auto created = create_one_die(parent, d, postpone, nested);
+		auto created = create_one_die(parent, d, postpone, nested, scope);
 		
 		FOR_ALL_CHILDREN(children)
 		{
-			create_one_die_with_children(created, n, postpone);
+			create_one_die_with_children(created, n, postpone, scope);
 		}
 		
 		return created;
 	}
 
-	iterator_base find_or_create_die(const iterator_base& parent, Tree *ast, std::vector<std::pair<const iterator_base&, antlr::tree::Tree*> > &postpone)
+	iterator_base find_or_create_die(const iterator_base& parent, Tree *ast, std::vector<std::pair<const iterator_base&, antlr::tree::Tree*> > &postpone,
+		const iterator_base& scope /* = END */)
 	{
 		/* Sometimes we can search for an existing DIE. But currently we blindly
 		 * re-create DIEs that might already be existing. */
 		// auto found = parent.root().scoped_resolve(
-		return create_one_die_with_children(parent, ast, postpone);
+		return create_one_die_with_children(parent, ast, postpone, scope);
 	}
 
 	iterator_base create_dies(Tree *ast) {
@@ -316,7 +345,7 @@ namespace dwarfidl
 	}
 
 
-	iterator_base create_dies(const iterator_base& parent, Tree *ast)
+	iterator_base create_dies(const iterator_base& parent, Tree *ast, const iterator_base& scope /* = END */)
 	{
 		/* Walk the tree. Create any DIE we see. We also have to
 		 * scan attrs and create any that are inlined and do not
@@ -359,7 +388,7 @@ namespace dwarfidl
 			INIT;
 			BIND2(n, tag_keyword);
 			
-			auto created = create_one_die_with_children(real_parent, n, postpone);
+			auto created = create_one_die_with_children(real_parent, n, postpone, scope);
 			if (!first_created) first_created = created;
 
 			if (getenv("DEBUG_CC")) cerr << "Created one DIE and its children; we now have: " << endl << parent.root();
@@ -380,7 +409,7 @@ namespace dwarfidl
 			 for (auto iter = old_postpone.begin(); iter != old_postpone.end(); iter++) {
 				  auto postponed_parent = iter->first;
 				  auto postponed_tree = iter->second;
-				  create_one_die_with_children(postponed_parent, postponed_tree, postpone);
+				  create_one_die_with_children(postponed_parent, postponed_tree, postpone, scope);
 			 }
 			 auto new_size = postpone.size();
 			 assert(old_size > new_size);
@@ -389,7 +418,8 @@ namespace dwarfidl
 		return first_created;
 	}
 	
-	iterator_base create_dies(const iterator_base& parent, const string& some_dwarfidl)
+	iterator_base create_dies(const iterator_base& parent, const string& some_dwarfidl,
+		const iterator_base& scope /* = END */)
 	{
 		
 		/* Also open a dwarfidl file, read some DIE definitions from it. */
@@ -406,7 +436,7 @@ namespace dwarfidl
 		dwarfidlNewCParser_toplevel_return ret = parser->toplevel(parser);
 		Tree *tree = ret.tree;
 
-		iterator_base first_created = create_dies(parent, tree);
+		iterator_base first_created = create_dies(parent, tree, scope);
 
 		if (getenv("DEBUG_CC")) cerr << "Created some more stuff; whole tree is now: " << endl << parent.get_root();
 		
