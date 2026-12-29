@@ -13,6 +13,7 @@
 #include <string>
 #include <sstream>
 #include <vector>
+#include <set>
 #include <exception>
 #include <fstream>
 #include <ostream>
@@ -94,6 +95,25 @@ namespace dwarfidl
 			}
 		}
 		return iterator_base::END;
+	}
+
+	static void gather_idents(Tree *d, std::set<string>& defined, std::set<string>& used)
+	{
+		if (GET_TYPE(d) == TOKEN(ATTR))
+		{
+			INIT;
+			BIND2(d, attr);
+			BIND2(d, value);
+			if (GET_TYPE(value) == TOKEN(IDENTS))
+			{
+				ostringstream os;
+				FOR_ALL_CHILDREN(value) os << (i ? " " : "") << CCP(GET_TEXT(n));
+				bool is_name = to_lower_copy(string(CCP(GET_TEXT(attr)))) == "name";
+				(is_name ? defined : used).insert(unescape_ident(os.str()));
+				return;
+			}
+		}
+		FOR_ALL_CHILDREN(d) gather_idents(n, defined, used);
 	}
 
 	attribute_value make_attribute_value(Tree *d, 
@@ -379,6 +399,15 @@ namespace dwarfidl
 		 * scan attrs and create any that are inlined and do not
 		 * already exist. */
 		idl_debug() << "Got AST: " << CCP(TO_STRING_TREE(ast)) << endl;
+		std::set<string> defined, used;
+		gather_idents(ast, defined, used);
+		for (auto i_ident = used.begin(); i_ident != used.end(); ++i_ident)
+		{
+			if (defined.count(*i_ident) || resolve_ident(parent, *i_ident)) continue;
+			cerr << "Could not resolve name " << *i_ident << ", so creating nothing" << endl;
+			return iterator_base::END;
+		}
+
 		iterator_base first_created;
 		iterator_df<> real_parent;
 
